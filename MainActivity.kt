@@ -18,12 +18,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 private const val PREFS_NAME = "dersnet_local_store"
 private const val KEY_SESSIONS = "dersnet_aksam_bloklari_v1"
 private const val KEY_QUICK_NOTE = "dersnet_hizli_not_v1"
+
+private const val WORK_SECONDS = 25 * 60
+private const val SHORT_BREAK_SECONDS = 5 * 60
+private const val LONG_BREAK_SECONDS = 15 * 60
 
 data class StudySession(
     val id: String,
@@ -64,7 +69,6 @@ fun DersNetTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = colors, content = content)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DersNetScreen() {
     val context = LocalContext.current
@@ -75,6 +79,33 @@ fun DersNetScreen() {
     var timeInput by remember { mutableStateOf("") }
     var noteInput by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    // Pomodoro durumları (tamamen yerel sayaç)
+    var totalSeconds by remember { mutableIntStateOf(WORK_SECONDS) }
+    var remainingSeconds by remember { mutableIntStateOf(WORK_SECONDS) }
+    var isRunning by remember { mutableStateOf(false) }
+    var modeLabel by remember { mutableStateOf("Odak (25 dk)") }
+    var completedPomodoros by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(isRunning, remainingSeconds) {
+        if (isRunning && remainingSeconds > 0) {
+            delay(1000L)
+            remainingSeconds -= 1
+            if (remainingSeconds == 0) {
+                isRunning = false
+                if (modeLabel.startsWith("Odak")) {
+                    completedPomodoros += 1
+                }
+            }
+        }
+    }
+
+    fun selectMode(label: String, seconds: Int) {
+        isRunning = false
+        modeLabel = label
+        totalSeconds = seconds
+        remainingSeconds = seconds
+    }
 
     Column(
         modifier = Modifier
@@ -114,9 +145,10 @@ fun DersNetScreen() {
             }
         }
 
-        // Sekmeler: Akşam Programı / Hızlı Not
-        TabRow(
+        // Sekmeler: Akşam Programı / Hızlı Not / Pomodoro
+        ScrollableTabRow(
             selectedTabIndex = selectedTab,
+            edgePadding = 0.dp,
             containerColor = Color(0xFF1E293B),
             contentColor = Color(0xFF38BDF8),
             modifier = Modifier
@@ -126,150 +158,260 @@ fun DersNetScreen() {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Akşam Programı (${sessions.size})") }
+                text = { Text("Akşam (${sessions.size})") }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
                 text = { Text("Hızlı Not") }
             )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Pomodoro") }
+            )
         }
 
-        if (selectedTab == 0) {
-            // Yeni Ders Bloğu Ekleme Kartı
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = subjectInput,
-                            onValueChange = { subjectInput = it },
-                            label = { Text("Ders / Konu") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = timeInput,
-                            onValueChange = { timeInput = it },
-                            label = { Text("Saat") },
-                            singleLine = true,
-                            placeholder = { Text("20:00") },
-                            modifier = Modifier.width(104.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = noteInput,
-                        onValueChange = { noteInput = it },
-                        label = { Text("Kısa hedef veya not (isteğe bağlı)") },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            val subject = subjectInput.trim()
-                            if (subject.isNotEmpty()) {
-                                val newItem = StudySession(
-                                    id = System.currentTimeMillis().toString(),
-                                    subject = subject,
-                                    time = timeInput.trim(),
-                                    note = noteInput.trim(),
-                                    done = false
-                                )
-                                sessions = listOf(newItem) + sessions
-                                saveSessions(context, sessions)
-                                subjectInput = ""
-                                timeInput = ""
-                                noteInput = ""
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Akşam Programına Ekle", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Ders Blokları Listesi
-            if (sessions.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 36.dp),
-                    contentAlignment = Alignment.Center
+        when (selectedTab) {
+            0 -> {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Henüz akşam ders bloğu yok.\nYukarıdan ilk konunu ekleyebilirsin.",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 14.sp
-                    )
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(sessions, key = { it.id }) { item ->
-                        SessionCard(
-                            session = item,
-                            onToggle = {
-                                sessions = sessions.map {
-                                    if (it.id == item.id) it.copy(done = !it.done) else it
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = subjectInput,
+                                onValueChange = { subjectInput = it },
+                                label = { Text("Ders / Konu") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = timeInput,
+                                onValueChange = { timeInput = it },
+                                label = { Text("Saat") },
+                                singleLine = true,
+                                placeholder = { Text("20:00") },
+                                modifier = Modifier.width(104.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = noteInput,
+                            onValueChange = { noteInput = it },
+                            label = { Text("Kısa hedef veya not (isteğe bağlı)") },
+                            maxLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                val subject = subjectInput.trim()
+                                if (subject.isNotEmpty()) {
+                                    val newItem = StudySession(
+                                        id = System.currentTimeMillis().toString(),
+                                        subject = subject,
+                                        time = timeInput.trim(),
+                                        note = noteInput.trim(),
+                                        done = false
+                                    )
+                                    sessions = listOf(newItem) + sessions
+                                    saveSessions(context, sessions)
+                                    subjectInput = ""
+                                    timeInput = ""
+                                    noteInput = ""
                                 }
-                                saveSessions(context, sessions)
                             },
-                            onDelete = {
-                                sessions = sessions.filterNot { it.id == item.id }
-                                saveSessions(context, sessions)
-                            }
-                        )
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Akşam Programına Ekle", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-            }
-        } else {
-            // Akşam Hızlı Not Sekmesi
-            Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp)
-                ) {
-                    OutlinedTextField(
-                        value = quickNote,
-                        onValueChange = {
-                            quickNote = it
-                            saveQuickNote(context, it)
-                        },
-                        label = { Text("Akşam çalışırken alınan notlar") },
-                        placeholder = { Text("Formüller, özetler veya yarın hatırlanacak şeyler...") },
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                if (sessions.isEmpty()) {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Otomatik olarak cihaza kaydedilir",
-                            fontSize = 12.sp,
-                            color = Color(0xFF94A3B8)
+                            text = "Henüz akşam ders bloğu yok.\nYukarıdan ilk konunu ekleyebilirsin.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 14.sp
                         )
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(sessions, key = { it.id }) { item ->
+                            SessionCard(
+                                session = item,
+                                onToggle = {
+                                    sessions = sessions.map {
+                                        if (it.id == item.id) it.copy(done = !it.done) else it
+                                    }
+                                    saveSessions(context, sessions)
+                                },
+                                onDelete = {
+                                    sessions = sessions.filterNot { it.id == item.id }
+                                    saveSessions(context, sessions)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = quickNote,
+                            onValueChange = {
+                                quickNote = it
+                                saveQuickNote(context, it)
+                            },
+                            label = { Text("Akşam çalışırken alınan notlar") },
+                            placeholder = { Text("Formüller, özetler veya yarın hatırlanacak şeyler...") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Otomatik olarak cihaza kaydedilir",
+                                fontSize = 12.sp,
+                                color = Color(0xFF94A3B8)
+                            )
+                            Text(
+                                text = "${quickNote.length} karakter",
+                                fontSize = 12.sp,
+                                color = Color(0xFF94A3B8)
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                val mins = remainingSeconds / 60
+                val secs = remainingSeconds % 60
+                val timeFormatted = String.format("%02d:%02d", mins, secs)
+                val progress = if (totalSeconds > 0) {
+                    remainingSeconds.toFloat() / totalSeconds.toFloat()
+                } else 0f
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
-                            text = "${quickNote.length} karakter",
-                            fontSize = 12.sp,
+                            text = modeLabel,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF38BDF8)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = timeFormatted,
+                            fontSize = 52.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF8FAFC)
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp),
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color(0xFF273549)
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (remainingSeconds == 0) {
+                                        remainingSeconds = totalSeconds
+                                    }
+                                    isRunning = !isRunning
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(if (isRunning) "Duraklat" else "Başlat")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    isRunning = false
+                                    remainingSeconds = totalSeconds
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Sıfırla")
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            FilterChip(
+                                selected = modeLabel.startsWith("Odak"),
+                                onClick = { selectMode("Odak (25 dk)", WORK_SECONDS) },
+                                label = { Text("25 dk") }
+                            )
+                            FilterChip(
+                                selected = modeLabel.startsWith("Kısa"),
+                                onClick = { selectMode("Kısa Mola (5 dk)", SHORT_BREAK_SECONDS) },
+                                label = { Text("5 dk") }
+                            )
+                            FilterChip(
+                                selected = modeLabel.startsWith("Uzun"),
+                                onClick = { selectMode("Uzun Mola (15 dk)", LONG_BREAK_SECONDS) },
+                                label = { Text("15 dk") }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Tamamlanan akşam odak turu: $completedPomodoros",
+                            fontSize = 13.sp,
                             color = Color(0xFF94A3B8)
                         )
                     }
@@ -348,8 +490,6 @@ fun SessionCard(
         }
     }
 }
-
-// --- Yerel Depolama (SharedPreferences) ---
 
 private fun loadSessions(context: Context): List<StudySession> {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
